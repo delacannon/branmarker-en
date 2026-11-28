@@ -8,6 +8,7 @@
 - Soundtrack player with a spectrum that reacts to the music
 - 20 tracks to download as VGM
 - English patch: drop your own disk images A, B, C and E (`.hdm`) on the page, patched copies are saved. Nothing is uploaded and your originals are not changed
+- Disks patched with an earlier version are updated in place of the originals (saved games on disk A are kept)
 
 The patch contains no game data: you need your own copy of the game.
 
