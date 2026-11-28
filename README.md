@@ -19,4 +19,4 @@ pnpm install --ignore-workspace
 pnpm dev
 ```
 
-The built site lives on the `gh-pages` branch.
+The built site lives on the `gh-pages` branch: every push to `main` rebuilds it (`.github/workflows/deploy.yml`), so a new patch in `public/patch/` and its version go live on merge.
