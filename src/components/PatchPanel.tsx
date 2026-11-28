@@ -1,7 +1,7 @@
 import { useRef, useState, type DragEvent } from 'react';
 import { diskOf, patchDisk, type PatchManifest, type PatchResult } from './patcher';
 
-const VERSION = '2026.11.06';
+const VERSION = '2026.11.28';
 const base = `${import.meta.env.BASE_URL}patch/`;
 const IMAGE = /\.hdm$/i;
 
@@ -29,7 +29,9 @@ function save(data: Uint8Array, name: string): void {
 async function run(files: File[]): Promise<Status> {
   const manifest = (await (await fetch(`${base}manifest.json`)).json()) as PatchManifest;
   const entries = await Promise.all(
-    manifest.files.map(async (f) => [f.patch, await fetchBytes(`${base}${f.patch}`)] as const),
+    manifest.files
+      .flatMap((f) => [f.patch, ...(f.upgrades ?? []).map((u) => u.patch)])
+      .map(async (name) => [name, await fetchBytes(`${base}${name}`)] as const),
   );
   const patches = new Map(entries);
   const results: PatchResult[] = [];
@@ -41,11 +43,13 @@ async function run(files: File[]): Promise<Status> {
     if (!found.length) continue; // disk D: nothing to change
     results.push(...found);
     if (found.some((r) => r.status === 'error')) {
-      return { kind: 'failed', message: `Nothing was written: ${file.name} is not the original disk.`, results };
+      return { kind: 'failed', message: `Nothing was written: ${file.name} is not the original disk or an earlier patched one.`, results };
     }
     for (const r of found) done.add(diskOf({ path: r.path } as never));
-    if (disk && found.some((r) => r.status === 'patched')) {
-      saved.push({ disk, name: file.name.replace(/(\.[^.]+)$/, `-${manifest.lang}$1`) });
+    if (disk && found.some((r) => r.status === 'patched' || r.status === 'updated')) {
+      const suffix = `-${manifest.lang}`;
+      const name = file.name.replace(/(\.[^.]+)$/, (ext) => (file.name.slice(0, -ext.length).endsWith(suffix) ? ext : `${suffix}${ext}`));
+      saved.push({ disk, name });
     }
   }
   if (!results.length) {
@@ -63,7 +67,7 @@ function ResultList({ results }: { results: PatchResult[] }) {
       {results.map(({ path, status, error }) => (
         <li key={path} className={status}>
           {path}
-          <span>{status === 'error' ? error : status === 'already' ? 'already patched' : 'patched'}</span>
+          <span>{status === 'error' ? error : status === 'already' ? 'already patched' : status === 'updated' ? `updated to ${VERSION}` : 'patched'}</span>
         </li>
       ))}
     </ul>
@@ -158,6 +162,11 @@ export function PatchPanel() {
           }}
         />
         <p className="patch-note">Stays on your computer: nothing is uploaded. Your original image is not changed.</p>
+        <p className="patch-note">
+          Patched with 2026.11.06? Drop those disks: they are updated to {VERSION} and your saved games on disk A are
+          kept. This version fixes the final chapter (disk E): garbled text and the freeze at the Ruly battle, Japanese
+          and overlapping lines, speaker names, glitches over the faces.
+        </p>
 
         {status.kind === 'done' && (
           <div className="patch-status done" role="status">

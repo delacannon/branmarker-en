@@ -9,6 +9,8 @@ export interface PatchFile {
   patch: string;
   source: { size: number; crc32: string };
   target: { size: number; crc32: string };
+  /** patches from the file as an older release left it, so a disk patched before can be brought up to date */
+  upgrades?: { from: string; source: { size: number; crc32: string }; patch: string }[];
 }
 
 export interface PatchManifest {
@@ -19,7 +21,7 @@ export interface PatchManifest {
 
 export interface PatchResult {
   path: string;
-  status: 'patched' | 'already' | 'error';
+  status: 'patched' | 'updated' | 'already' | 'error';
   error?: string;
 }
 
@@ -205,17 +207,29 @@ class Floppy {
   }
 }
 
-function patchFile(file: PatchFile, current: Uint8Array, patch: Uint8Array): { out: Uint8Array; result: PatchResult } {
+function patchFile(
+  file: PatchFile,
+  current: Uint8Array,
+  patch: (name: string) => Uint8Array,
+): { out: Uint8Array; result: PatchResult } {
   const crc = hex(crc32(current));
   if (current.length === file.target.size && crc === file.target.crc32) {
     return { out: current, result: { path: file.path, status: 'already' } };
+  }
+  const upgrade = file.upgrades?.find((u) => current.length === u.source.size && crc === u.source.crc32);
+  if (upgrade) {
+    try {
+      return { out: applyBps(current, patch(upgrade.patch)), result: { path: file.path, status: 'updated' } };
+    } catch (e) {
+      return { out: current, result: { path: file.path, status: 'error', error: (e as Error).message } };
+    }
   }
   if (current.length !== file.source.size || crc !== file.source.crc32) {
     const error = `not the original file (size ${current.length}, crc32 ${crc}; expected ${file.source.size}, ${file.source.crc32})`;
     return { out: current, result: { path: file.path, status: 'error', error } };
   }
   try {
-    return { out: applyBps(current, patch), result: { path: file.path, status: 'patched' } };
+    return { out: applyBps(current, patch(file.patch)), result: { path: file.path, status: 'patched' } };
   } catch (e) {
     return { out: current, result: { path: file.path, status: 'error', error: (e as Error).message } };
   }
@@ -241,11 +255,11 @@ export function patchDisk(
   }
   // disk B has its own DOS.SYS and DATA.SYS: a file that is not ours but shares a name belongs to another disk,
   // unless this disk's other files say it is the same disk (then it is a damaged or different dump)
-  const checked = [...found].map(([file, entry]) => ({ file, entry, ...patchFile(file, disk.read(entry), patches.get(file.patch)!) }));
+  const checked = [...found].map(([file, entry]) => ({ file, entry, ...patchFile(file, disk.read(entry), (name) => patches.get(name)!) }));
   const letters = new Set(checked.filter((c) => c.result.status !== 'error').map((c) => diskOf(c.file)));
   const mine = letters.size ? checked.filter((c) => letters.has(diskOf(c.file))) : checked;
   const results = mine.map((c) => c.result);
-  const writes = mine.filter((c) => c.result.status === 'patched').map((c) => ({ entry: c.entry, out: c.out }));
+  const writes = mine.filter((c) => c.result.status === 'patched' || c.result.status === 'updated').map((c) => ({ entry: c.entry, out: c.out }));
   if (!results.length || results.some((r) => r.status === 'error')) return { disk: null, results };
   for (const { entry, out } of writes) disk.write(entry, out);
   for (const { file, entry } of mine) {
